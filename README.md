@@ -2,7 +2,7 @@
 
 Universal **Material 3 Expressive** Android launcher & live OS runner for **Samsung, Xiaomi, Redmi, Poco, Vivo, iQOO, Oppo, OnePlus, Realme, Motorola, Pixel, Nothing, Honor, Huawei, Asus, Sony, Nokia/HMD, Infinix, Tecno, and other Android phones** — running **real operating systems only** (zero simulated/fake desktops).
 
-## Highlights (v1.2.0)
+## Highlights (v1.2.1)
 
 - **Real OSes Only (Zero Fake Desktop)**
   - The legacy Compose desktop simulator and fake boot screen have been removed completely.
@@ -16,7 +16,7 @@ Universal **Material 3 Expressive** Android launcher & live OS runner for **Sams
   - **Bliss OS 16 FOSS (Android 13 PC)** — modern Android 13 desktop OS with taskbar mode (plus Bliss OS 15 FOSS in the catalog).
   - **Magisk v31.1 Root Kit** — one-tap download of official `Magisk-v31.1.apk` from `topjohnwu/Magisk` directly into `/isos`, alongside root verification snippets.
   - **Fast-Boot GUI Linux ISOs**: **TinyCore Linux 17.1** (26 MB FLWM desktop), **CorePlus 17.1** (276 MB multi-WM desktop), and **Alpine Virt 3.21.3**.
-  - Parallel HTTP/HTTPS downloader with redirect handling (SourceForge / CDN) and immediate **Install → Boot** button switching upon completion.
+  - **Turbo Multi-Stream Downloader (`IsoDownloader`)**: Up to **8 parallel HTTP Range streams** with dynamic work-stealing segment splitting, 256 KB positional `FileChannel` writes, crash-safe `.omnipart.json` pause/resume manifests, sliding-window **MB/s + ETA**, automatic mirror refresh on expiry/retries, automatic legacy `.part` cleanup, and **HTTP 416 self-healing**.
   - **Remote VNC** tab to attach directly to an external IsoBox, Termux QEMU, or PC VNC session.
 - **Wireless Smart TV & External Display Support**
   - **External HDMI / DP Alt Mode / Miracast**: `DisplayController` projects the live `RfbClient` bitmap via `RealOsPresentation`.

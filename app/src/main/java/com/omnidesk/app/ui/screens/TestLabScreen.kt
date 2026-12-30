@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
@@ -78,6 +79,7 @@ import com.omnidesk.app.qemu.data.VmConfig
 import com.omnidesk.app.qemu.data.VmExecutionMode
 import com.omnidesk.app.qemu.data.VmStatus
 import com.omnidesk.app.qemu.engine.DownloadState
+import com.omnidesk.app.qemu.engine.IsoDownloader
 import com.omnidesk.app.qemu.vnc.VncState
 import com.omnidesk.app.qemu.vnc.X11Keysyms
 import com.omnidesk.app.ui.components.CodeSnippetBox
@@ -517,7 +519,7 @@ private fun IsoBoxQemuPanel(
         // VM Profiles (Debian replaced with Rooted Android PC OS + Bliss OS 16!)
         SectionCard(
             title = "Bootable OS Profiles",
-            subtitle = "After ISO download completes, the button switches immediately to Boot",
+            subtitle = "Up to 8 parallel resumable streams · button switches to Boot once ready",
             trailing = {
                 FilledTonalButton(onClick = { isoPicker.launch(arrayOf("*/*")) }, contentPadding = PaddingValues(horizontal = 10.dp)) {
                     Icon(Icons.Rounded.FolderOpen, null, modifier = Modifier.size(16.dp))
@@ -529,8 +531,9 @@ private fun IsoBoxQemuPanel(
             ExpressiveGroupColumn {
                 vms.forEachIndexed { idx, vm ->
                     val isoFile = File(app.alpineManager.isosDir, vm.isoDisplayName)
-                    val dl = downloads[vm.id] ?: downloads[vm.isoDisplayName]
+                    val dl = downloads[vm.id] ?: app.isoDownloader.stateFor(vm.id, vm.isoDisplayName)
                     val isoReady = (isoFile.exists() && isoFile.length() > 1024L * 1024L) || dl is DownloadState.Completed
+                    val resumableBytes = if (!isoReady) app.isoDownloader.getResumableBytes(vm.isoDisplayName) else 0L
                     val runningThis = activeVm?.id == vm.id && (vmStatus == VmStatus.RUNNING || vmStatus == VmStatus.STARTING)
 
                     ExpressiveGroupRow(index = idx, count = vms.size, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
@@ -547,40 +550,85 @@ private fun IsoBoxQemuPanel(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                if (runningThis) {
-                                    FilledTonalButton(onClick = { app.processManager.stopVm() }) {
-                                        Icon(Icons.Rounded.Stop, null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Stop")
+                                when {
+                                    runningThis -> {
+                                        FilledTonalButton(onClick = { app.processManager.stopVm() }) {
+                                            Icon(Icons.Rounded.Stop, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Stop")
+                                        }
                                     }
-                                } else if (isoReady || vm.isoUri.startsWith("content://") || vm.isoPathOverride.startsWith("content://")) {
-                                    Button(onClick = {
-                                        app.processManager.startVm(vm)
-                                        context.startActivity(Intent(context, FullOsActivity::class.java).apply { putExtra("source", "qemu") })
-                                    }) {
-                                        Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Boot")
+                                    isoReady || vm.isoUri.startsWith("content://") || vm.isoPathOverride.startsWith("content://") -> {
+                                        Button(onClick = {
+                                            app.processManager.startVm(vm)
+                                            context.startActivity(Intent(context, FullOsActivity::class.java).apply { putExtra("source", "qemu") })
+                                        }) {
+                                            Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Boot")
+                                        }
                                     }
-                                } else if (vm.cloudIsoUrl.isNotBlank()) {
-                                    FilledTonalButton(onClick = {
-                                        app.isoDownloader.startDownload(id = vm.id, url = vm.cloudIsoUrl, fileName = vm.isoDisplayName)
-                                    }) {
-                                        Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Install")
+                                    dl is DownloadState.Downloading -> {
+                                        FilledTonalButton(onClick = { app.isoDownloader.pauseDownload(dl.id) }) {
+                                            Icon(Icons.Rounded.Pause, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Pause")
+                                        }
                                     }
-                                } else {
-                                    FilledTonalButton(onClick = onOpenCatalog) { Text("Catalog") }
+                                    vm.cloudIsoUrl.isNotBlank() -> {
+                                        val label = when {
+                                            dl is DownloadState.Failed -> "Retry"
+                                            dl is DownloadState.Paused || resumableBytes > 0L -> "Resume"
+                                            else -> "Install"
+                                        }
+                                        FilledTonalButton(onClick = {
+                                            app.isoDownloader.startDownload(id = vm.id, url = vm.cloudIsoUrl, fileName = vm.isoDisplayName)
+                                        }) {
+                                            Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(label)
+                                        }
+                                    }
+                                    else -> {
+                                        FilledTonalButton(onClick = onOpenCatalog) { Text("Catalog") }
+                                    }
                                 }
                             }
-                            if (dl is DownloadState.Downloading) {
-                                LinearWavyProgressIndicator(progress = { dl.progress ?: 0.25f }, modifier = Modifier.fillMaxWidth())
-                                val mb = dl.downloadedBytes / (1024f * 1024f)
-                                val total = if (dl.totalBytes > 0L) "%.1f MB".format(dl.totalBytes / (1024f * 1024f)) else "?"
-                                Text("%.1f / %s (%d stream)".format(mb, total, dl.streams), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                            } else if (dl is DownloadState.Failed) {
-                                Text("Download failed: ${dl.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            when (dl) {
+                                is DownloadState.Downloading -> {
+                                    LinearWavyProgressIndicator(progress = { dl.progress ?: 0.25f }, modifier = Modifier.fillMaxWidth())
+                                    val mb = dl.downloadedBytes / (1024f * 1024f)
+                                    val total = if (dl.totalBytes > 0L) "%.1f MB".format(dl.totalBytes / (1024f * 1024f)) else "?"
+                                    val speed = "%.1f MB/s".format(dl.bytesPerSec / (1024f * 1024f))
+                                    val eta = IsoDownloader.formatEta(dl.etaSeconds)
+                                    val note = if (dl.statusNote.isNotBlank()) " · ${dl.statusNote}" else ""
+                                    val etaPart = if (eta.isNotBlank()) " · $eta" else ""
+                                    Text(
+                                        "%.1f / %s · %s · %d stream(s)%s%s".format(mb, total, speed, dl.streams, etaPart, note),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                is DownloadState.Paused -> {
+                                    LinearWavyProgressIndicator(progress = { dl.progress ?: 0f }, modifier = Modifier.fillMaxWidth())
+                                    val mb = dl.downloadedBytes / (1024f * 1024f)
+                                    val total = if (dl.totalBytes > 0L) "%.1f MB".format(dl.totalBytes / (1024f * 1024f)) else "?"
+                                    Text(
+                                        "Paused at %.1f / %s — tap Resume to continue".format(mb, total),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                is DownloadState.Failed -> {
+                                    Text("Download failed: ${dl.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                }
+                                else -> if (resumableBytes > 0L) {
+                                    Text(
+                                        "Partial download saved (%.1f MB) — tap Resume".format(resumableBytes / (1024f * 1024f)),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
@@ -589,7 +637,7 @@ private fun IsoBoxQemuPanel(
         }
 
         // Android PC Root & Magisk Kit
-        val magiskState = downloads["magisk-root"]
+        val magiskState = downloads["magisk-root"] ?: app.isoDownloader.stateFor("magisk-root", "Magisk-v31.1.apk")
         val magiskFile = app.isoDownloader.getLocalFile("Magisk-v31.1.apk")
         val magiskReady = (magiskFile.exists() && magiskFile.length() > 1024L * 1024L) || magiskState is DownloadState.Completed
         SectionCard(
@@ -608,24 +656,49 @@ private fun IsoBoxQemuPanel(
                     code = "su\nid\n# Expected: uid=0(root) gid=0(root)",
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (magiskReady) {
-                        StatusPill("Magisk v31.1 saved in /isos", Color(0xFFDCFCE7), Color(0xFF166534))
-                    } else {
-                        FilledTonalButton(onClick = {
-                            app.isoDownloader.startDownload(
-                                id = "magisk-root",
-                                url = "https://github.com/topjohnwu/Magisk/releases/download/v31.1/Magisk-v31.1.apk",
-                                fileName = "Magisk-v31.1.apk",
-                            )
-                        }) {
-                            Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Download Magisk v31.1 (10.2 MB)")
+                    when {
+                        magiskReady -> {
+                            StatusPill("Magisk v31.1 saved in /isos", Color(0xFFDCFCE7), Color(0xFF166534))
+                        }
+                        magiskState is DownloadState.Downloading -> {
+                            FilledTonalButton(onClick = { app.isoDownloader.pauseDownload(magiskState.id) }) {
+                                Icon(Icons.Rounded.Pause, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Pause")
+                            }
+                        }
+                        else -> {
+                            val label = if (magiskState is DownloadState.Failed) "Retry Magisk v31.1 (10.2 MB)" else "Download Magisk v31.1 (10.2 MB)"
+                            FilledTonalButton(onClick = {
+                                app.isoDownloader.startDownload(
+                                    id = "magisk-root",
+                                    url = "https://github.com/topjohnwu/Magisk/releases/download/v31.1/Magisk-v31.1.apk",
+                                    fileName = "Magisk-v31.1.apk",
+                                )
+                            }) {
+                                Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(label)
+                            }
                         }
                     }
                 }
-                if (magiskState is DownloadState.Downloading) {
-                    LinearWavyProgressIndicator(progress = { magiskState.progress ?: 0.3f }, modifier = Modifier.fillMaxWidth())
+                when (magiskState) {
+                    is DownloadState.Downloading -> {
+                        LinearWavyProgressIndicator(progress = { magiskState.progress ?: 0.3f }, modifier = Modifier.fillMaxWidth())
+                        val mb = magiskState.downloadedBytes / (1024f * 1024f)
+                        val total = if (magiskState.totalBytes > 0L) "%.1f MB".format(magiskState.totalBytes / (1024f * 1024f)) else "?"
+                        val speed = "%.1f MB/s".format(magiskState.bytesPerSec / (1024f * 1024f))
+                        Text(
+                            "%.1f / %s · %s · %d stream(s)".format(mb, total, speed, magiskState.streams),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    is DownloadState.Failed -> {
+                        Text("Download failed: ${magiskState.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    else -> Unit
                 }
             }
         }

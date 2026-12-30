@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
@@ -52,6 +53,7 @@ import com.omnidesk.app.qemu.data.IsoCategory
 import com.omnidesk.app.qemu.data.VmConfig
 import com.omnidesk.app.qemu.data.VmExecutionMode
 import com.omnidesk.app.qemu.engine.DownloadState
+import com.omnidesk.app.qemu.engine.IsoDownloader
 import com.omnidesk.app.ui.components.ExpressiveGroupColumn
 import com.omnidesk.app.ui.components.ExpressiveGroupRow
 import com.omnidesk.app.ui.components.InfoTag
@@ -118,9 +120,10 @@ fun CatalogScreen(
         item {
             ExpressiveGroupColumn {
                 entries.forEachIndexed { idx, entry ->
-                    val state = downloadStates[entry.id]
+                    val state = downloadStates[entry.id] ?: app.isoDownloader.stateFor(entry.id, entry.fileName)
                     val localFile = app.isoDownloader.getLocalFile(entry.fileName)
                     val downloaded = app.isoDownloader.isDownloaded(entry.fileName) || state is DownloadState.Completed
+                    val resumableBytes = if (!downloaded) app.isoDownloader.getResumableBytes(entry.fileName) else 0L
 
                     ExpressiveGroupRow(index = idx, count = entries.size) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -149,22 +152,45 @@ fun CatalogScreen(
                                 InfoTag(entry.arch)
                             }
 
-                            if (state is DownloadState.Downloading) {
-                                val pct = state.progress
-                                LinearWavyProgressIndicator(
-                                    progress = { pct ?: 0.25f },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                val mbDone = state.downloadedBytes / (1024f * 1024f)
-                                val mbTotal = if (state.totalBytes > 0L) "%.1f MB".format(state.totalBytes / (1024f * 1024f)) else "?"
-                                val speed = "%.1f MB/s".format(state.bytesPerSec / (1024f * 1024f))
-                                Text(
-                                    "%.1f / %s · %s · %d stream(s)".format(mbDone, mbTotal, speed, state.streams),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            } else if (state is DownloadState.Failed) {
-                                Text("Failed: ${state.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            when (state) {
+                                is DownloadState.Downloading -> {
+                                    val pct = state.progress
+                                    LinearWavyProgressIndicator(
+                                        progress = { pct ?: 0.25f },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    val mbDone = state.downloadedBytes / (1024f * 1024f)
+                                    val mbTotal = if (state.totalBytes > 0L) "%.1f MB".format(state.totalBytes / (1024f * 1024f)) else "?"
+                                    val speed = "%.1f MB/s".format(state.bytesPerSec / (1024f * 1024f))
+                                    val eta = IsoDownloader.formatEta(state.etaSeconds)
+                                    val etaPart = if (eta.isNotBlank()) " · $eta" else ""
+                                    val note = if (state.statusNote.isNotBlank()) " · ${state.statusNote}" else ""
+                                    Text(
+                                        "%.1f / %s · %s · %d stream(s)%s%s".format(mbDone, mbTotal, speed, state.streams, etaPart, note),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                is DownloadState.Paused -> {
+                                    LinearWavyProgressIndicator(progress = { state.progress ?: 0f }, modifier = Modifier.fillMaxWidth())
+                                    val mbDone = state.downloadedBytes / (1024f * 1024f)
+                                    val mbTotal = if (state.totalBytes > 0L) "%.1f MB".format(state.totalBytes / (1024f * 1024f)) else "?"
+                                    Text(
+                                        "Paused at %.1f / %s".format(mbDone, mbTotal),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                is DownloadState.Failed -> {
+                                    Text("Failed: ${state.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                }
+                                else -> if (resumableBytes > 0L) {
+                                    Text(
+                                        "Partial saved (%.1f MB) — tap Resume".format(resumableBytes / (1024f * 1024f)),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
 
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -212,7 +238,23 @@ fun CatalogScreen(
                                             Icon(Icons.Rounded.Delete, "Delete ISO")
                                         }
                                     }
+                                    state is DownloadState.Downloading -> {
+                                        FilledTonalButton(
+                                            onClick = { app.isoDownloader.pauseDownload(state.id) },
+                                        ) {
+                                            Icon(Icons.Rounded.Pause, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Pause")
+                                        }
+                                    }
                                     entry.directDownloadUrl != null -> {
+                                        val isApk = entry.fileName.endsWith(".apk", ignoreCase = true)
+                                        val label = when {
+                                            state is DownloadState.Failed -> "Retry"
+                                            state is DownloadState.Paused || resumableBytes > 0L -> "Resume"
+                                            isApk -> "Download APK"
+                                            else -> "Download ISO"
+                                        }
                                         FilledTonalButton(
                                             onClick = {
                                                 app.isoDownloader.startDownload(
@@ -224,7 +266,7 @@ fun CatalogScreen(
                                         ) {
                                             Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text(if (entry.fileName.endsWith(".apk", ignoreCase = true)) "Download APK" else "Download ISO")
+                                            Text(label)
                                         }
                                     }
                                 }

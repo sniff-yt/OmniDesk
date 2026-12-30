@@ -137,7 +137,7 @@ fun SettingsScreen(app: OmniDeskApp) {
             ExpressiveGroupColumn {
                 ExpressiveGroupRow(index = 0, count = 2) {
                     Column {
-                        Text("OmniDesk v1.2.0", style = MaterialTheme.typography.titleSmall)
+                        Text("OmniDesk v1.2.1", style = MaterialTheme.typography.titleSmall)
                         Text(
                             "Real OS launcher for Android — native ARM64 Linux (Xvnc), Rooted Android PC OS, TinyCore/CorePlus QEMU, Shizuku freeform & Smart TV streaming.",
                             style = MaterialTheme.typography.bodySmall,
