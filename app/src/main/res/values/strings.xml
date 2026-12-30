@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">OmniDesk</string>
+    <string name="notification_channel_name">OmniDesk Engine</string>
+    <string name="notification_channel_desc">Keeps embedded QEMU Test Lab sessions and live display pipes running.</string>
+</resources>
