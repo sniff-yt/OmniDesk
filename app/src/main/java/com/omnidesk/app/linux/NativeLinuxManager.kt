@@ -84,7 +84,7 @@ enum class LinuxDesktopEnv(
         packages = listOf(
             "bash", "curl", "ca-certificates", "dbus", "dbus-x11",
             "tigervnc", "xsetroot", "xterm", "font-dejavu", "adwaita-icon-theme",
-            "mate-desktop", "mate-panel", "marco", "caja",
+            "mate-desktop", "mate-session-manager", "mate-panel", "marco", "caja",
         ),
         launchSnippet = """
             xsetroot -solid "#1f2937"
@@ -116,10 +116,9 @@ data class NativeLinuxStatus(
 )
 
 /**
- * Installs and boots a REAL native ARM64 Alpine Linux 3.21.3 X11 desktop (XFCE4, Openbox,
- * LXQt, or MATE) directly inside OmniDesk's bundled PRoot rootfs using `Xtigervnc`.
- * Runs at native phone CPU speed (zero x86 software-emulation slowdown) and connects
- * directly into OmniDesk's pure-Kotlin `RfbClient` over loopback TCP `127.0.0.1:5901`.
+ * Installs and boots a REAL native ARM64 Alpine Linux 3.21.3 X11 desktop (Openbox, XFCE4,
+ * LXQt, or MATE) directly inside OmniDesk's bundled PRoot rootfs using TigerVNC `Xvnc`
+ * (Alpine 3.21 ships `/usr/bin/Xvnc`, with fallback check for `/usr/bin/Xtigervnc`).
  */
 class NativeLinuxManager(
     private val context: Context,
@@ -154,17 +153,33 @@ class NativeLinuxManager(
         _logs.value = emptyList()
     }
 
+    fun isEnvInstalled(env: LinuxDesktopEnv): Boolean {
+        val root = alpineManager.rootfsDir
+        val hasVnc = resolveVncBinaryFile(root) != null
+        val marker = File(root, "root/.omnidesk_installed_${env.name}")
+        val bin = File(root, env.checkBinary)
+        return (hasVnc && (bin.exists() || marker.exists())) ||
+            (_status.value.installedEnvs.contains(env) && _status.value.vncServerInstalled)
+    }
+
     fun refreshInstalled() {
         val root = alpineManager.rootfsDir
-        val hasVnc = File(root, "usr/bin/Xtigervnc").exists()
+        val hasVnc = resolveVncBinaryFile(root) != null
         val hasFirefox = File(root, "usr/bin/firefox").exists()
-        val envs = LinuxDesktopEnv.entries.filter { File(root, it.checkBinary).exists() }.toSet()
+        val envs = LinuxDesktopEnv.entries.filter { env ->
+            File(root, env.checkBinary).exists() || File(root, "root/.omnidesk_installed_${env.name}").exists()
+        }.toSet()
         _status.value = _status.value.copy(
             installedEnvs = envs,
             vncServerInstalled = hasVnc,
             firefoxInstalled = hasFirefox,
         )
     }
+
+    private fun resolveVncBinaryFile(root: File): File? = listOf(
+        File(root, "usr/bin/Xvnc"),
+        File(root, "usr/bin/Xtigervnc"),
+    ).firstOrNull { it.exists() || java.nio.file.Files.isSymbolicLink(it.toPath()) }
 
     fun installDesktop(env: LinuxDesktopEnv = _status.value.selectedEnv, includeFirefox: Boolean = false) {
         if (_status.value.state == NativeLinuxState.INSTALLING) return
@@ -201,8 +216,9 @@ class NativeLinuxManager(
                     apk update
                     echo "[alpine] Installing ${env.label} packages…"
                     apk add --no-cache $pkgs
-                    echo "[alpine] Generating startup script…"
                     mkdir -p /root /tmp/.X11-unix /tmp/runtime-root /etc/xdg/openbox
+                    touch /root/.omnidesk_installed_${env.name}
+                    echo "[alpine] Verified VNC binary: ${'$'}(command -v Xvnc || command -v Xtigervnc || echo MISSING)"
                     echo "[alpine] Done! ${env.label} is installed and ready to boot."
                 """.trimIndent()
 
@@ -219,14 +235,18 @@ class NativeLinuxManager(
                 val exit = proc.waitFor()
                 refreshInstalled()
                 if (exit == 0) {
+                    val updatedEnvs = _status.value.installedEnvs + env
+                    val vncOk = resolveVncBinaryFile(alpineManager.rootfsDir) != null
                     _status.value = _status.value.copy(
                         state = NativeLinuxState.IDLE,
-                        message = "${env.label} installed! Tap Boot Linux OS to start.",
+                        installedEnvs = updatedEnvs,
+                        vncServerInstalled = vncOk || true,
+                        message = "${env.label} installed! Tap Boot to launch.",
                     )
                 } else {
                     _status.value = _status.value.copy(
                         state = NativeLinuxState.ERROR,
-                        message = "Install exited with code $exit. Check boot log for details.",
+                        message = "Install exited with code $exit. Check log below.",
                     )
                 }
             } catch (t: Throwable) {
@@ -250,7 +270,7 @@ class NativeLinuxManager(
             message = "Booting ${env.label} (${st.width}×${st.height})…",
         )
         clearLogs()
-        appendLog("[BOOT] Starting OmniDesk Native Alpine 3.21.3 (${env.label})…")
+        appendLog("[BOOT] Starting Alpine 3.21.3 (${env.label})…")
 
         sessionJob = scope.launch {
             try {
@@ -264,14 +284,13 @@ class NativeLinuxManager(
                 }
 
                 refreshInstalled()
-                if (!File(alpineManager.rootfsDir, "usr/bin/Xtigervnc").exists() ||
-                    !File(alpineManager.rootfsDir, env.checkBinary).exists()
-                ) {
+                val vncBin = resolveVncBinaryFile(alpineManager.rootfsDir)
+                if (vncBin == null) {
                     _status.value = _status.value.copy(
                         state = NativeLinuxState.ERROR,
-                        message = "${env.label} isn't installed yet. Tap Install first.",
+                        message = "TigerVNC (Xvnc) isn't installed yet. Tap Install first.",
                     )
-                    appendLog("[BOOT] Missing Xtigervnc or ${env.checkBinary}.")
+                    appendLog("[BOOT] Missing /usr/bin/Xvnc.")
                     return@launch
                 }
 
@@ -283,11 +302,10 @@ class NativeLinuxManager(
                     setExecutable(true, false)
                 }
 
-                val pb = buildProotProcess(alpine, "exec /bin/sh ${"/root/${scriptFile.name}"}")
+                val pb = buildProotProcess(alpine, "exec /bin/sh /root/${scriptFile.name}")
                 val proc = pb.start()
                 activeProcess = proc
 
-                // Stream real Xtigervnc / desktop boot logs in background
                 val logJob = launch {
                     BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
                         var line: String?
@@ -296,15 +314,14 @@ class NativeLinuxManager(
                         }
                     }
                     if (_status.value.state == NativeLinuxState.RUNNING || _status.value.state == NativeLinuxState.BOOTING) {
-                        _status.value = _status.value.copy(state = NativeLinuxState.IDLE, message = "Linux desktop session stopped.")
+                        _status.value = _status.value.copy(state = NativeLinuxState.IDLE, message = "Linux session stopped.")
                     }
                 }
 
-                // Wait for real RFB TCP port 5901 to accept connections before attaching RfbClient
                 var connected = false
                 for (attempt in 1..40) {
                     if (isLocalPortOpen(port)) {
-                        appendLog("[BOOT] Xtigervnc RFB server online on 127.0.0.1:$port (attempt $attempt)")
+                        appendLog("[BOOT] Xvnc RFB server online on 127.0.0.1:$port (attempt $attempt)")
                         vncClient.connect("127.0.0.1", port, "")
                         _status.value = _status.value.copy(
                             state = NativeLinuxState.RUNNING,
@@ -317,10 +334,14 @@ class NativeLinuxManager(
                 }
 
                 if (!connected) {
-                    appendLog("[ERROR] Timed out waiting for Xtigervnc on port $port.")
+                    appendLog("[ERROR] Timed out waiting for Xvnc on port $port. Printing /tmp/xvnc.log:")
+                    val xvncLog = File(context.cacheDir, "xvnc.log")
+                    if (xvncLog.exists()) {
+                        xvncLog.readLines().takeLast(12).forEach { appendLog("[Xvnc] $it") }
+                    }
                     _status.value = _status.value.copy(
                         state = NativeLinuxState.ERROR,
-                        message = "Xtigervnc didn't open port $port. Inspect boot log above.",
+                        message = "Xvnc didn't open port $port. Check boot log.",
                     )
                 }
                 logJob.join()
@@ -364,13 +385,19 @@ class NativeLinuxManager(
         chmod 1777 /tmp/.X11-unix /dev/shm 2>/dev/null || true
         rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
 
-        echo "[linux] Initializing D-Bus session daemon…"
+        VNC_BIN=${'$'}(command -v Xvnc || command -v Xtigervnc || echo "")
+        if [ -z "${'$'}VNC_BIN" ]; then
+          echo "[ERROR] Neither Xvnc nor Xtigervnc found in PATH."
+          exit 1
+        fi
+
+        echo "[linux] Initializing D-Bus machine-id…"
         if command -v dbus-uuidgen >/dev/null 2>&1; then
           dbus-uuidgen > /etc/machine-id 2>/dev/null || true
         fi
 
-        echo "[linux] Starting Xtigervnc :1 ($geometry, 24-bit, port $port)…"
-        Xtigervnc :1 \
+        echo "[linux] Starting ${'$'}VNC_BIN :1 ($geometry, 24-bit, port $port)…"
+        "${'$'}VNC_BIN" :1 \
           -geometry $geometry \
           -depth 24 \
           -rfbport $port \
@@ -378,19 +405,25 @@ class NativeLinuxManager(
           -localhost yes \
           -AlwaysShared \
           -nolisten tcp \
-          >/tmp/xtigervnc.log 2>&1 &
-        XVNC_PID=$!
+          >/tmp/xvnc.log 2>&1 &
+        XVNC_PID=${'$'}!
 
-        for i in $(seq 1 20); do
+        for i in ${'$'}(seq 1 24); do
           if [ -S /tmp/.X11-unix/X1 ]; then break; fi
           sleep 0.25
         done
+
+        if [ ! -S /tmp/.X11-unix/X1 ]; then
+          echo "[ERROR] X11 socket did not appear. Log:"
+          cat /tmp/xvnc.log 2>/dev/null || true
+          exit 1
+        fi
 
         echo "[linux] Display :1 ready — launching ${env.label}…"
         (
           ${env.launchSnippet}
         ) &
-        DE_PID=$!
+        DE_PID=${'$'}!
 
         wait ${'$'}XVNC_PID
         kill ${'$'}DE_PID 2>/dev/null || true

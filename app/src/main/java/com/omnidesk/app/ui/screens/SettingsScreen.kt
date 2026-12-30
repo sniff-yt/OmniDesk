@@ -1,24 +1,18 @@
 package com.omnidesk.app.ui.screens
 
 import android.widget.Toast
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Refresh
@@ -34,14 +28,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.omnidesk.app.AppThemeMode
 import com.omnidesk.app.OmniDeskApp
-import com.omnidesk.app.desktop.AppThemeMode
-import com.omnidesk.app.desktop.DesktopStyle
-import com.omnidesk.app.desktop.WallpaperPreset
 import com.omnidesk.app.qemu.engine.DeviceProbe
 import com.omnidesk.app.ui.components.ExpressiveGroupColumn
 import com.omnidesk.app.ui.components.ExpressiveGroupRow
@@ -64,7 +54,6 @@ fun SettingsScreen(app: OmniDeskApp) {
             Text("Settings", style = MaterialTheme.typography.headlineSmall)
         }
 
-        // Material 3 Expressive Appearance
         item {
             SectionCard(title = "Material 3 Expressive UI", subtitle = "Dynamic wallpaper colors & spring motion") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -88,52 +77,12 @@ fun SettingsScreen(app: OmniDeskApp) {
             }
         }
 
-        // Desktop Shell Preferences
         item {
-            SectionCard(title = "Desktop Shell Defaults") {
+            SectionCard(title = "Full OS Viewer") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DesktopStyle.entries.forEach { st ->
-                            FilterChip(
-                                selected = settings.style == st,
-                                onClick = { app.preferences.setStyle(st) },
-                                label = { Text(st.label) },
-                            )
-                        }
-                    }
-                    Text("Wallpaper", style = MaterialTheme.typography.labelLarge)
-                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        WallpaperPreset.entries.forEach { wp ->
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.clickable { app.preferences.setWallpaper(wp) },
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 72.dp, height = 44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Brush.linearGradient(wp.colors)),
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    wp.label.substringBefore(" "),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (settings.wallpaper == wp) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Show FPS & Display Overlay", style = MaterialTheme.typography.titleSmall)
-                        }
+                        Text("Show FPS & Status Overlay", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                         Switch(checked = settings.showFpsOverlay, onCheckedChange = { app.preferences.setShowFpsOverlay(it) })
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Show Desktop Icons", style = MaterialTheme.typography.titleSmall)
-                        }
-                        Switch(checked = settings.showDesktopIcons, onCheckedChange = { app.preferences.setShowDesktopIcons(it) })
                     }
                     Text("Trackpad Cursor Speed (${"%.1f".format(settings.cursorSpeed)}x)", style = MaterialTheme.typography.labelLarge)
                     Slider(
@@ -145,9 +94,8 @@ fun SettingsScreen(app: OmniDeskApp) {
             }
         }
 
-        // IsoBox Runtime Diagnostics
         item {
-            SectionCard(title = "IsoBox QEMU Runtime", subtitle = "Bundled Alpine Linux 3.21.3 (aarch64) + multi-arch QEMU 9.1.2") {
+            SectionCard(title = "Alpine 3.21 & QEMU 9.1.2 Runtime", subtitle = "Native ARM64 PRoot + multi-arch QEMU engine") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         InfoTag("RAM: ${caps.totalRamMb} MB")
@@ -160,6 +108,7 @@ fun SettingsScreen(app: OmniDeskApp) {
                         FilledTonalButton(
                             onClick = {
                                 app.terminal.resetAlpine()
+                                app.nativeLinux.refreshInstalled()
                                 Toast.makeText(context, "Re-extracting Alpine + QEMU…", Toast.LENGTH_SHORT).show()
                             },
                             modifier = Modifier.weight(1f),
@@ -171,6 +120,7 @@ fun SettingsScreen(app: OmniDeskApp) {
                         FilledTonalButton(
                             onClick = {
                                 app.processManager.clearLogs()
+                                app.nativeLinux.clearLogs()
                                 Toast.makeText(context, "Logs cleared", Toast.LENGTH_SHORT).show()
                             },
                         ) {
@@ -183,14 +133,13 @@ fun SettingsScreen(app: OmniDeskApp) {
             }
         }
 
-        // Attribution
         item {
             ExpressiveGroupColumn {
                 ExpressiveGroupRow(index = 0, count = 2) {
                     Column {
-                        Text("OmniDesk v1.0.0", style = MaterialTheme.typography.titleSmall)
+                        Text("OmniDesk v1.2.0", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Universal DeX & Linux-style desktop shell with real VirtualDisplay + IsoBox QEMU 9.1.2 Test Lab.",
+                            "Real OS launcher for Android — native ARM64 Linux (Xvnc), Rooted Android PC OS, TinyCore/CorePlus QEMU, Shizuku freeform & Smart TV streaming.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -200,7 +149,7 @@ fun SettingsScreen(app: OmniDeskApp) {
                     Column {
                         Text("Powered by IsoBox (MIT)", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Multi-arch QEMU 9.1.2, PRoot, Alpine 3.21.3, EDK2 firmware, and pure-Kotlin RfbClient ported from github.com/sniff-yt/IsoBox.",
+                            "Multi-arch QEMU 9.1.2, PRoot, Alpine 3.21.3, EDK2 firmware, and pure-Kotlin RfbClient from github.com/sniff-yt/IsoBox.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

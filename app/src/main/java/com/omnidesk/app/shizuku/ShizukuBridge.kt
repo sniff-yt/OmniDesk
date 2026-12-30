@@ -45,7 +45,7 @@ data class ShizukuStatus(
             DesktopFlagItem(
                 key = "force_resizable_activities",
                 title = "Force Resizable Apps",
-                description = "Makes locked portrait apps resize cleanly on monitors and VirtualDisplays.",
+                description = "Makes locked portrait apps resize cleanly on monitors and external displays.",
             ),
             DesktopFlagItem(
                 key = "force_desktop_mode_on_external_displays",

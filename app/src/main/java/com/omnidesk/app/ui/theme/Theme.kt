@@ -23,7 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import com.omnidesk.app.desktop.AppThemeMode
+import com.omnidesk.app.AppThemeMode
 
 private val ExpressiveShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),

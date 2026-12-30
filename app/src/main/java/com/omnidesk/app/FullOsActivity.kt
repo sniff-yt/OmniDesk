@@ -65,7 +65,7 @@ import kotlin.math.roundToInt
 
 /**
  * Full-screen landscape viewer for a REAL booted OS session (either Native Alpine ARM64
- * XFCE4/Openbox/LXQt/MATE via Xtigervnc, or IsoBox QEMU 9.1.2 booting TinyCore/CorePlus/Debian/etc.).
+ * XFCE4/Openbox/LXQt/MATE via Xvnc, or IsoBox QEMU 9.1.2 booting Rooted Android-x86/Bliss OS/TinyCore/CorePlus/etc.).
  */
 class FullOsActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -154,7 +154,7 @@ class FullOsActivity : ComponentActivity() {
                             }
                         }
                         else -> {
-                            // Real live boot console log while kernel / Xtigervnc initializes
+                            // Real live boot console log while kernel / Xvnc initializes
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()

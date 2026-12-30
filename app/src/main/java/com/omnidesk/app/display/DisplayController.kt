@@ -7,11 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.Display
-import com.omnidesk.app.desktop.DesktopPreferences
-import com.omnidesk.app.desktop.DesktopWindowController
-import com.omnidesk.app.qemu.engine.EmbeddedTerminal
-import com.omnidesk.app.qemu.service.VmProcessManager
-import com.omnidesk.app.shizuku.ShizukuBridge
+import com.omnidesk.app.qemu.vnc.RfbClient
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,25 +20,20 @@ data class ConnectedDisplayInfo(
     val dpi: Int,
     val refreshRate: Float,
     val isPrimary: Boolean,
-    val isVirtual: Boolean,
 )
 
 /**
- * Tracks all real physical, wireless (Miracast), and virtual Android displays in real time,
- * and manages projecting `DesktopPresentation` onto any secondary monitor.
+ * Tracks physical & wireless (Miracast) external displays and projects the REAL booted OS
+ * framebuffer (`RealOsPresentation`) onto any connected monitor.
  */
 class DisplayController(
-    private val context: Context,
-    private val preferences: DesktopPreferences,
-    private val desktopController: DesktopWindowController,
-    private val terminal: EmbeddedTerminal?,
-    private val shizuku: ShizukuBridge?,
-    private val processManager: VmProcessManager?,
+    context: Context,
+    private val rfbClientProvider: () -> RfbClient?,
 ) {
-    private val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+    private val appContext = context.applicationContext
+    private val displayManager = appContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
     private val mainHandler = Handler(Looper.getMainLooper())
-
-    private var activePresentation: DesktopPresentation? = null
+    private var activePresentation: RealOsPresentation? = null
 
     private val _displays = MutableStateFlow<List<ConnectedDisplayInfo>>(emptyList())
     val displays: StateFlow<List<ConnectedDisplayInfo>> = _displays.asStateFlow()
@@ -82,7 +73,6 @@ class DisplayController(
                 dpi = metrics.densityDpi,
                 refreshRate = d.refreshRate,
                 isPrimary = d.displayId == Display.DEFAULT_DISPLAY,
-                isVirtual = d.name.startsWith("OmniDesk-"),
             )
         }
         _displays.value = list
@@ -93,27 +83,12 @@ class DisplayController(
         if (target.displayId == Display.DEFAULT_DISPLAY) return false
         dismissExternal()
         return runCatching {
-            val presentation = DesktopPresentation(
-                outerContext = context,
-                display = target,
-                preferences = preferences,
-                controller = desktopController,
-                terminal = terminal,
-                shizuku = shizuku,
-                processManager = processManager,
-                showCursorOverlay = false,
-                onDismissRequested = { dismissExternal() },
-            )
+            val presentation = RealOsPresentation(appContext, target, rfbClientProvider)
             presentation.show()
             activePresentation = presentation
             _projectedDisplayId.value = target.displayId
             true
         }.getOrDefault(false)
-    }
-
-    fun projectToFirstExternal(): Boolean {
-        val ext = _displays.value.firstOrNull { !it.isPrimary && !it.isVirtual } ?: return false
-        return projectToDisplay(ext.displayId)
     }
 
     fun dismissExternal() {
@@ -123,8 +98,4 @@ class DisplayController(
     }
 
     fun captureExternalBitmap(): Bitmap? = activePresentation?.captureFrameBitmap()
-
-    fun dispatchExternalClick(xPx: Float, yPx: Float) {
-        activePresentation?.dispatchClick(xPx, yPx)
-    }
 }

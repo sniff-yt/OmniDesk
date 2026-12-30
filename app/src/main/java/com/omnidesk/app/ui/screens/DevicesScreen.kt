@@ -355,7 +355,7 @@ fun DevicesScreen(app: OmniDeskApp) {
                             }
                         }
                         Text(
-                            "Tip: Open Test Lab → VirtualDisplay on this phone to stream the full interactive desktop onto your TV browser.",
+                            "Tip: Boot Native Linux or Rooted Android PC / QEMU in the Full OS tab to stream the live OS straight to your TV browser.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

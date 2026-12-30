@@ -8,12 +8,10 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
-import android.view.MotionEvent
-import com.omnidesk.app.desktop.DesktopPreferences
-import com.omnidesk.app.desktop.DesktopStyle
-import com.omnidesk.app.desktop.DesktopWindowController
 import com.omnidesk.app.display.DisplayController
-import com.omnidesk.app.display.VirtualDisplayLab
+import com.omnidesk.app.qemu.vnc.RfbClient
+import com.omnidesk.app.qemu.vnc.VncState
+import com.omnidesk.app.qemu.vnc.X11Keysyms
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,18 +48,15 @@ data class LanServerStatus(
 )
 
 /**
- * Pure-Kotlin embedded HTTP + MJPEG receiver supporting:
- * - PC/tablet browsers (`/`)
- * - 10-foot Smart TV browsers (`/tv` — Google TV, Samsung Tizen, LG webOS, Fire TV Silk, VIDAA, etc.)
- *   with TV remote D-pad cursor control, OK/Enter clicks, and live desktop style switching.
- * - Live fallback OmniDesk TV dashboard frame so TVs never see a broken image icon.
+ * Pure-Kotlin embedded HTTP + MJPEG receiver streaming the REAL booted OS framebuffer
+ * (Native ARM64 Linux or QEMU Android-x86 / Bliss OS / TinyCore / CorePlus) to:
+ * - Any PC/tablet browser (`/`)
+ * - 10-foot Smart TV browsers (`/tv` — Google TV, Samsung Tizen, LG webOS, Fire TV, VIDAA, etc.)
+ * with D-Pad cursor & remote/keyboard forwarding straight into the live RFB session.
  */
 class LanDesktopServer(
-    private val preferences: DesktopPreferences,
-    private val desktopController: DesktopWindowController,
-    private val virtualDisplayLab: VirtualDisplayLab,
     private val displayController: DisplayController,
-    private val rfbClientProvider: () -> com.omnidesk.app.qemu.vnc.RfbClient? = { null },
+    private val rfbClientProvider: () -> RfbClient?,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var serverSocket: ServerSocket? = null
@@ -160,11 +155,6 @@ class LanDesktopServer(
                         handleKeyPost(body)
                         sendJson(out, JSONObject().put("ok", true).toString())
                     }
-                    method == "POST" && path == "/style" -> {
-                        val styleName = runCatching { JSONObject(body).optString("style") }.getOrDefault("")
-                        DesktopStyle.entries.firstOrNull { it.name == styleName }?.let { preferences.setStyle(it) }
-                        sendJson(out, JSONObject().put("ok", true).put("style", preferences.state.value.style.name).toString())
-                    }
                     else -> sendText(out, "404 Not Found", "text/plain", "Not Found")
                 }
             }
@@ -209,39 +199,29 @@ class LanDesktopServer(
             val json = JSONObject(body)
             val nx = json.optDouble("nx", 0.5).toFloat().coerceIn(0f, 1f)
             val ny = json.optDouble("ny", 0.5).toFloat().coerceIn(0f, 1f)
-            val rfb = rfbClientProvider()
-            if (rfb != null && rfb.currentWidth > 0 && rfb.currentHeight > 0) {
+            val rfb = rfbClientProvider() ?: return
+            if (rfb.currentWidth > 0 && rfb.currentHeight > 0) {
                 rfb.sendClick((nx * rfb.currentWidth).toInt(), (ny * rfb.currentHeight).toInt(), 1)
-                return
-            }
-            val st = virtualDisplayLab.status.value
-            if (st.active) {
-                virtualDisplayLab.dispatchTouchNormalized(nx, ny, MotionEvent.ACTION_DOWN)
-                virtualDisplayLab.dispatchTouchNormalized(nx, ny, MotionEvent.ACTION_UP)
-            } else {
-                displayController.dispatchExternalClick(nx * 1280f, ny * 720f)
             }
         }
     }
 
     private fun handleKeyPost(body: String) {
         runCatching {
-            val action = JSONObject(body).optString("action")
-            when (action) {
-                "MENU" -> desktopController.startMenuOpen = !desktopController.startMenuOpen
-                "SHOW_DESKTOP" -> desktopController.minimizeAll()
-                "STYLE_NEXT" -> {
-                    val entries = DesktopStyle.entries
-                    val next = entries[(entries.indexOf(preferences.state.value.style) + 1) % entries.size]
-                    preferences.setStyle(next)
-                }
+            val rfb = rfbClientProvider() ?: return
+            when (JSONObject(body).optString("action")) {
+                "ESC" -> rfb.sendKeyTap(X11Keysyms.ESCAPE)
+                "SUPER" -> rfb.sendKeyTap(X11Keysyms.SUPER_L)
+                "TAB" -> rfb.sendKeyTap(X11Keysyms.TAB)
+                "ENTER" -> rfb.sendKeyTap(X11Keysyms.RETURN)
+                "CAD" -> rfb.sendKeyCombo(X11Keysyms.CONTROL_L, X11Keysyms.ALT_L, X11Keysyms.DELETE)
             }
         }
     }
 
     private fun captureJpegFrame(): ByteArray? {
         val rfb = rfbClientProvider()
-        if (rfb != null) {
+        if (rfb != null && rfb.state.value is VncState.Connected) {
             var copy: Bitmap? = null
             rfb.withBitmap { src -> copy = src.copy(Bitmap.Config.ARGB_8888, false) }
             if (copy != null) {
@@ -254,9 +234,7 @@ class LanDesktopServer(
                 if (out != null) return out
             }
         }
-        val bmp: Bitmap = virtualDisplayLab.captureBitmap()
-            ?: displayController.captureExternalBitmap()
-            ?: renderFallbackTvFrame()
+        val bmp: Bitmap = displayController.captureExternalBitmap() ?: renderStandbyFrame()
         return runCatching {
             val baos = ByteArrayOutputStream()
             bmp.compress(Bitmap.CompressFormat.JPEG, 78, baos)
@@ -264,16 +242,11 @@ class LanDesktopServer(
         }.getOrNull()
     }
 
-    /**
-     * Generates a clean live OmniDesk status frame when neither VirtualDisplay nor an external
-     * Presentation is open yet, so Google TV / Samsung TV browsers always connect cleanly.
-     */
-    private fun renderFallbackTvFrame(): Bitmap {
+    private fun renderStandbyFrame(): Bitmap {
         val w = 960
         val h = 540
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val style = preferences.state.value.style
         val bgPaint = Paint().apply {
             shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), Color.parseColor("#0B1020"), Color.parseColor("#1E293B"), Shader.TileMode.CLAMP)
         }
@@ -281,7 +254,7 @@ class LanDesktopServer(
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 44f
+            textSize = 42f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
@@ -290,30 +263,28 @@ class LanDesktopServer(
             textSize = 22f
             textAlign = Paint.Align.CENTER
         }
-        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#38BDF8")
             textSize = 19f
             textAlign = Paint.Align.CENTER
         }
         val clock = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-        canvas.drawText("OmniDesk TV Receiver Connected", w / 2f, h * 0.36f, titlePaint)
-        canvas.drawText("${Build.MANUFACTURER} ${Build.MODEL}  ·  ${style.label}  ·  $clock", w / 2f, h * 0.48f, badgePaint)
-        canvas.drawText("Open Test Lab → VirtualDisplay on your phone", w / 2f, h * 0.60f, subPaint)
-        canvas.drawText("to stream the full live DeX / Linux desktop here.", w / 2f, h * 0.66f, subPaint)
-        canvas.drawText("Remote: D-Pad moves cursor · OK clicks · M = Menu · S = Switch Style", w / 2f, h * 0.80f, badgePaint)
+        canvas.drawText("OmniDesk Real OS Receiver", w / 2f, h * 0.36f, titlePaint)
+        canvas.drawText("${Build.MANUFACTURER} ${Build.MODEL}  ·  $clock", w / 2f, h * 0.48f, accentPaint)
+        canvas.drawText("Boot Native Linux (Openbox / XFCE4 / LXQt / MATE)", w / 2f, h * 0.60f, subPaint)
+        canvas.drawText("or Rooted Android-x86 / TinyCore in the OS tab to stream live.", w / 2f, h * 0.66f, subPaint)
+        canvas.drawText("Remote: D-Pad moves cursor · OK clicks · M = Super · E = Esc", w / 2f, h * 0.80f, accentPaint)
         return bmp
     }
 
     private fun buildStatusJson(): String {
-        val prefs = preferences.state.value
-        val vd = virtualDisplayLab.status.value
+        val rfb = rfbClientProvider()
+        val live = rfb?.state?.value as? VncState.Connected
         return JSONObject()
             .put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
-            .put("style", prefs.style.name)
-            .put("styleLabel", prefs.style.label)
-            .put("virtualDisplayActive", vd.active)
-            .put("resolution", "${vd.width}x${vd.height}")
-            .put("fps", vd.fps)
+            .put("osLive", live != null)
+            .put("osName", live?.desktopName ?: "Standby")
+            .put("resolution", if (live != null) "${live.width}x${live.height}" else "Standby")
             .put("viewers", _status.value.connectedViewers)
             .toString()
     }
@@ -324,54 +295,42 @@ class LanDesktopServer(
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width,initial-scale=1" />
-          <title>OmniDesk Wireless Receiver</title>
+          <title>OmniDesk OS Stream</title>
           <style>
             * { box-sizing: border-box; margin: 0; padding: 0; }
             body { background: #090d16; color: #f8fafc; font-family: system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
             header { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: #111827; border-bottom: 1px solid #1f2937; flex-wrap: wrap; }
             header h1 { font-size: 14px; font-weight: 600; margin-right: auto; }
-            button, select, a.btn { background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer; text-decoration: none; }
-            button:hover, a.btn:hover { background: #334155; }
+            button, a.btn { background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer; text-decoration: none; }
             main { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 12px; }
-            img { max-width: 100%; max-height: 100%; border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,0.55); cursor: crosshair; background: #0f172a; }
+            img { max-width: 100%; max-height: 100%; border-radius: 10px; cursor: crosshair; background: #0f172a; }
             .hint { font-size: 11px; color: #94a3b8; }
           </style>
         </head>
         <body>
           <header>
-            <h1>OmniDesk · Wireless Display</h1>
+            <h1>OmniDesk · Real OS Stream</h1>
             <span class="hint" id="meta">Connecting...</span>
-            <select id="styleSel">
-              <option value="ONE_DEX">One DeX</option>
-              <option value="UBUNTU_GNOME">Ubuntu</option>
-              <option value="KDE_PLASMA">KDE Plasma</option>
-              <option value="PIXEL_DESK">Pixel Desk</option>
-              <option value="ELEMENTARY_OS">Elementary</option>
-            </select>
+            <button onclick="sendKey('SUPER')">Super</button>
+            <button onclick="sendKey('ESC')">Esc</button>
+            <button onclick="sendKey('CAD')">Ctrl+Alt+Del</button>
             <a class="btn" href="/tv">TV Mode</a>
             <button onclick="document.documentElement.requestFullscreen?.()">Fullscreen</button>
           </header>
-          <main>
-            <img id="screen" src="/stream.mjpeg" alt="OmniDesk stream" />
-          </main>
+          <main><img id="screen" src="/stream.mjpeg" alt="OmniDesk OS stream" /></main>
           <script>
             const img = document.getElementById('screen');
             img.addEventListener('click', (e) => {
               const r = img.getBoundingClientRect();
-              const nx = (e.clientX - r.left) / r.width;
-              const ny = (e.clientY - r.top) / r.height;
-              fetch('/input', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nx, ny }) });
+              fetch('/input', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nx: (e.clientX - r.left) / r.width, ny: (e.clientY - r.top) / r.height }) });
             });
-            const sel = document.getElementById('styleSel');
-            sel.addEventListener('change', () => {
-              fetch('/style', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ style: sel.value }) });
-            });
+            function sendKey(action) {
+              fetch('/key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) });
+            }
             async function poll() {
               try {
-                const res = await fetch('/api/status');
-                const d = await res.json();
-                document.getElementById('meta').textContent = d.device + ' · ' + d.styleLabel + ' · ' + d.resolution + (d.virtualDisplayActive ? ' · LIVE' : ' · Standby');
-                sel.value = d.style;
+                const d = await (await fetch('/api/status')).json();
+                document.getElementById('meta').textContent = d.device + ' · ' + d.osName + ' · ' + d.resolution + (d.osLive ? ' · LIVE' : '');
               } catch {}
             }
             poll();
@@ -381,10 +340,6 @@ class LanDesktopServer(
         </html>
     """.trimIndent()
 
-    /**
-     * 10-foot Smart TV receiver UI designed for Google TV, Samsung Tizen Internet, LG webOS,
-     * Fire TV Silk, and VIDAA browsers with remote D-Pad cursor & auto-reconnect.
-     */
     private fun buildTvReceiverHtml(): String = """
         <!doctype html>
         <html lang="en">
@@ -404,41 +359,22 @@ class LanDesktopServer(
           </style>
         </head>
         <body>
-          <div id="stage">
-            <img id="screen" src="/stream.mjpeg" alt="OmniDesk TV" />
-          </div>
+          <div id="stage"><img id="screen" src="/stream.mjpeg" alt="OmniDesk TV" /></div>
           <div id="cursor"></div>
           <div id="hud">
             <span class="pill" id="brand">OmniDesk TV</span>
             <span id="meta">Connecting...</span>
-            <span>D-Pad: Move · OK: Click · M: Menu · S: Style</span>
+            <span>D-Pad: Move · OK: Click · M: Super · E: Esc</span>
           </div>
           <script>
             const img = document.getElementById('screen');
             const cursor = document.getElementById('cursor');
             const hud = document.getElementById('hud');
             let cx = 0.5, cy = 0.5, hudTimer = null;
-
-            function bumpHud() {
-              hud.classList.remove('fade');
-              clearTimeout(hudTimer);
-              hudTimer = setTimeout(() => hud.classList.add('fade'), 4000);
-            }
-            function moveCursor(dx, dy) {
-              cx = Math.min(0.99, Math.max(0.01, cx + dx));
-              cy = Math.min(0.99, Math.max(0.01, cy + dy));
-              cursor.style.left = (cx * 100) + 'vw';
-              cursor.style.top = (cy * 100) + 'vh';
-              bumpHud();
-            }
-            function clickAt(nx, ny) {
-              fetch('/input', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nx, ny }) });
-              bumpHud();
-            }
-            function sendAction(action) {
-              fetch('/key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) });
-              bumpHud();
-            }
+            function bumpHud() { hud.classList.remove('fade'); clearTimeout(hudTimer); hudTimer = setTimeout(() => hud.classList.add('fade'), 4000); }
+            function moveCursor(dx, dy) { cx = Math.min(0.99, Math.max(0.01, cx + dx)); cy = Math.min(0.99, Math.max(0.01, cy + dy)); cursor.style.left = (cx * 100) + 'vw'; cursor.style.top = (cy * 100) + 'vh'; bumpHud(); }
+            function clickAt(nx, ny) { fetch('/input', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nx, ny }) }); bumpHud(); }
+            function sendKey(action) { fetch('/key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) }); bumpHud(); }
             document.addEventListener('keydown', (e) => {
               const step = e.shiftKey ? 0.08 : 0.035;
               switch (e.key) {
@@ -447,34 +383,26 @@ class LanDesktopServer(
                 case 'ArrowUp': moveCursor(0, -step); break;
                 case 'ArrowDown': moveCursor(0, step); break;
                 case 'Enter': case ' ': clickAt(cx, cy); break;
-                case 'm': case 'M': sendAction('MENU'); break;
-                case 's': case 'S': sendAction('STYLE_NEXT'); break;
-                case 'h': case 'H': case 'Escape': sendAction('SHOW_DESKTOP'); break;
+                case 'm': case 'M': sendKey('SUPER'); break;
+                case 'e': case 'E': case 'Escape': sendKey('ESC'); break;
                 case 'f': case 'F': document.documentElement.requestFullscreen?.(); break;
               }
             });
             img.addEventListener('click', (e) => {
               const r = img.getBoundingClientRect();
-              cx = (e.clientX - r.left) / r.width;
-              cy = (e.clientY - r.top) / r.height;
-              cursor.style.left = e.clientX + 'px';
-              cursor.style.top = e.clientY + 'px';
+              cx = (e.clientX - r.left) / r.width; cy = (e.clientY - r.top) / r.height;
+              cursor.style.left = e.clientX + 'px'; cursor.style.top = e.clientY + 'px';
               clickAt(cx, cy);
             });
-            img.addEventListener('error', () => {
-              setTimeout(() => { img.src = '/stream.mjpeg?t=' + Date.now(); }, 1500);
-            });
+            img.addEventListener('error', () => { setTimeout(() => { img.src = '/stream.mjpeg?t=' + Date.now(); }, 1500); });
             async function poll() {
               try {
-                const res = await fetch('/api/status');
-                const d = await res.json();
-                document.getElementById('brand').textContent = d.styleLabel;
-                document.getElementById('meta').textContent = d.device + ' · ' + d.resolution + (d.virtualDisplayActive ? ' · LIVE' : ' · Standby');
+                const d = await (await fetch('/api/status')).json();
+                document.getElementById('brand').textContent = d.osName;
+                document.getElementById('meta').textContent = d.device + ' · ' + d.resolution + (d.osLive ? ' · LIVE' : ' · Standby');
               } catch {}
             }
-            poll();
-            bumpHud();
-            setInterval(poll, 3000);
+            poll(); bumpHud(); setInterval(poll, 3000);
           </script>
         </body>
         </html>
@@ -498,24 +426,20 @@ class LanDesktopServer(
         out.flush()
     }
 
-    private fun detectLocalIp(): String {
-        return runCatching {
-            val ifaces = NetworkInterface.getNetworkInterfaces()
-            while (ifaces.hasMoreElements()) {
-                val iface = ifaces.nextElement()
-                if (!iface.isUp || iface.isLoopback) continue
-                val addrs = iface.inetAddresses
-                while (addrs.hasMoreElements()) {
-                    val addr = addrs.nextElement()
-                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                        val host = addr.hostAddress.orEmpty()
-                        if (host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("172.")) {
-                            return host
-                        }
-                    }
+    private fun detectLocalIp(): String = runCatching {
+        val ifaces = NetworkInterface.getNetworkInterfaces()
+        while (ifaces.hasMoreElements()) {
+            val iface = ifaces.nextElement()
+            if (!iface.isUp || iface.isLoopback) continue
+            val addrs = iface.inetAddresses
+            while (addrs.hasMoreElements()) {
+                val addr = addrs.nextElement()
+                if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                    val host = addr.hostAddress.orEmpty()
+                    if (host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("172.")) return host
                 }
             }
-            "127.0.0.1"
-        }.getOrDefault("127.0.0.1")
-    }
+        }
+        "127.0.0.1"
+    }.getOrDefault("127.0.0.1")
 }

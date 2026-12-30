@@ -1,12 +1,8 @@
 package com.omnidesk.app.ui.screens
 
 import android.content.Intent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,18 +15,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Cast
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.DeveloperBoard
-import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,19 +39,18 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.omnidesk.app.DesktopActivity
+import com.omnidesk.app.FullOsActivity
 import com.omnidesk.app.OmniDeskApp
-import com.omnidesk.app.desktop.DesktopStyle
-import com.omnidesk.app.oem.OemCompatibility
+import com.omnidesk.app.linux.LinuxDesktopEnv
+import com.omnidesk.app.linux.NativeLinuxState
 import com.omnidesk.app.qemu.data.VmStatus
+import com.omnidesk.app.qemu.vnc.VncState
+import com.omnidesk.app.tv.TvDiscoveryManager
 import com.omnidesk.app.ui.components.ExpressiveGroupColumn
 import com.omnidesk.app.ui.components.ExpressiveGroupRow
 import com.omnidesk.app.ui.components.InfoTag
@@ -74,12 +66,14 @@ fun HomeScreen(
     onOpenLabMode: (String) -> Unit = { onOpenTab(1) },
 ) {
     val context = LocalContext.current
-    val settings by app.preferences.state.collectAsState()
     val displays by app.displayController.displays.collectAsState()
     val projectedId by app.displayController.projectedDisplayId.collectAsState()
     val shizukuStatus by app.shizukuBridge.status.collectAsState()
     val lanStatus by app.lanServer.status.collectAsState()
     val vmStatus by app.processManager.vmStatus.collectAsState()
+    val linuxStatus by app.nativeLinux.status.collectAsState()
+    val linuxVnc by app.nativeLinux.vncClient.state.collectAsState()
+    val qemuVnc by app.processManager.vncClient.state.collectAsState()
     val alpineStatus by app.terminal.alpineStatus.collectAsState()
     val device = app.detectedDevice
     val profile = device.matchedProfile
@@ -89,7 +83,7 @@ fun HomeScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Brand & Detected Device Hero Card
+        // Real OS Hero Card
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -100,7 +94,7 @@ fun HomeScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         ShapeIconAvatar(
                             polygon = MaterialShapes.Cookie9Sided,
-                            icon = Icons.Rounded.DesktopWindows,
+                            icon = Icons.Rounded.DeveloperBoard,
                             containerColor = MaterialTheme.colorScheme.primary,
                             iconTint = MaterialTheme.colorScheme.onPrimary,
                             size = 56.dp,
@@ -134,18 +128,17 @@ fun HomeScreen(
                             contentColor = MaterialTheme.colorScheme.onSurface,
                         )
                         StatusPill(
-                            label = settings.style.label,
-                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                            label = "Real OS Only",
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { context.startActivity(Intent(context, DesktopActivity::class.java)) },
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            shape = RoundedCornerShape(16.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            onClick = { onOpenLabMode("native_linux") },
+                            modifier = Modifier.weight(1f).height(50.dp),
+                            shape = RoundedCornerShape(18.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -153,149 +146,90 @@ fun HomeScreen(
                         ) {
                             Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Boot OS", maxLines = 1, fontSize = 13.sp)
-                        }
-                        FilledTonalButton(
-                            onClick = { onOpenLabMode("native_linux") },
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            shape = RoundedCornerShape(16.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                        ) {
-                            Icon(Icons.Rounded.DeveloperBoard, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Linux GUI", maxLines = 1, fontSize = 13.sp)
+                            Text("Linux OS", maxLines = 1)
                         }
                         FilledTonalButton(
                             onClick = { onOpenLabMode("qemu") },
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            shape = RoundedCornerShape(16.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1f).height(50.dp),
+                            shape = RoundedCornerShape(18.dp),
                         ) {
-                            Icon(Icons.Rounded.Science, null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Android, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("QEMU VM", maxLines = 1, fontSize = 13.sp)
+                            Text("Android PC", maxLines = 1)
+                        }
+                    }
+
+                    if (linuxVnc is VncState.Connected || qemuVnc is VncState.Connected) {
+                        val isQemu = qemuVnc is VncState.Connected
+                        FilledTonalButton(
+                            onClick = {
+                                context.startActivity(
+                                    Intent(context, FullOsActivity::class.java).apply {
+                                        putExtra("source", if (isQemu) "qemu" else "linux")
+                                    },
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Resume Live ${if (isQemu) "QEMU" else "Linux"} Session Fullscreen")
                         }
                     }
                 }
             }
         }
 
-        // Desktop Distro Theme Carousel
+        // Quick Native Linux Status
         item {
             SectionCard(
-                title = "Desktop Styles",
-                subtitle = "Switch between Samsung DeX and Linux desktop layouts",
+                title = "Native ARM64 Linux Desktops",
+                subtitle = "Runs directly in bundled Alpine 3.21.3 + PRoot + Xvnc",
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    DesktopStyle.entries.forEach { style ->
-                        val selected = style == settings.style
-                        Column(
-                            modifier = Modifier
-                                .width(152.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(
-                                    if (selected) MaterialTheme.colorScheme.secondaryContainer
-                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                )
-                                .border(
-                                    width = if (selected) 2.dp else 0.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                    shape = RoundedCornerShape(20.dp),
-                                )
-                                .clickable { app.preferences.setStyle(style) }
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            // Live miniature layout preview representing the real taskbar/dock arrangement
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(74.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Brush.linearGradient(style.defaultWallpaper.colors)),
-                            ) {
-                                // Mini window
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(width = 72.dp, height = 38.dp)
-                                        .clip(RoundedCornerShape(5.dp))
-                                        .background(style.windowChromeColor.copy(alpha = 0.9f)),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(8.dp)
-                                            .background(Color.White.copy(alpha = 0.14f)),
-                                    )
+                ExpressiveGroupColumn {
+                    LinuxDesktopEnv.entries.forEachIndexed { idx, env ->
+                        val installed = (linuxStatus.installedEnvs.contains(env) && linuxStatus.vncServerInstalled) || app.nativeLinux.isEnvInstalled(env)
+                        ExpressiveGroupRow(index = idx, count = LinuxDesktopEnv.entries.size, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(env.label, style = MaterialTheme.typography.titleSmall)
+                                    Text(env.approxSizeLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                if (style == DesktopStyle.UBUNTU_GNOME || style == DesktopStyle.ELEMENTARY_OS) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(8.dp)
-                                            .background(style.panelColor),
-                                    )
-                                }
-                                if (style == DesktopStyle.UBUNTU_GNOME) {
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(top = 8.dp)
-                                            .width(12.dp)
-                                            .height(66.dp)
-                                            .background(style.panelColor),
-                                    )
+                                if (installed) {
+                                    Button(
+                                        onClick = {
+                                            app.nativeLinux.bootDesktop(env)
+                                            context.startActivity(Intent(context, FullOsActivity::class.java).apply { putExtra("source", "linux") })
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    ) { Text("Boot") }
                                 } else {
-                                    val floating = style == DesktopStyle.PIXEL_DESK || style == DesktopStyle.ELEMENTARY_OS
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .padding(bottom = if (floating) 4.dp else 0.dp)
-                                            .width(if (floating) 84.dp else 132.dp)
-                                            .height(10.dp)
-                                            .clip(RoundedCornerShape(if (floating) 999.dp else 0.dp))
-                                            .background(style.panelColor),
-                                    )
-                                }
-                                if (selected) {
-                                    Icon(
-                                        Icons.Rounded.CheckCircle,
-                                        null,
-                                        tint = Color.White,
-                                        modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(16.dp),
-                                    )
+                                    FilledTonalButton(
+                                        onClick = {
+                                            app.nativeLinux.selectEnv(env)
+                                            onOpenLabMode("native_linux")
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    ) { Text("Install") }
                                 }
                             }
-                            Text(style.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                            Text(
-                                style.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
                     }
                 }
             }
         }
 
-        // Connected Displays (Live DisplayManager)
+        // Connected Displays (External HDMI / DP / Miracast -> RealOsPresentation)
         item {
-            val externalDisplays = displays.filter { !it.isPrimary && !it.isVirtual }
+            val externalDisplays = displays.filter { !it.isPrimary }
             SectionCard(
-                title = "Connected Displays",
+                title = "External Monitors & TVs",
                 subtitle = if (externalDisplays.isEmpty()) {
                     "Plug in HDMI/DP or connect wirelessly to Google TV, Samsung TV, LG, Fire TV & Roku"
                 } else {
-                    "${externalDisplays.size} external monitor(s) ready"
+                    "${externalDisplays.size} external display(s) ready to project live OS"
                 },
                 trailing = {
                     FilledTonalButton(
-                        onClick = { com.omnidesk.app.tv.TvDiscoveryManager.openSystemWirelessCast(context) },
+                        onClick = { TvDiscoveryManager.openSystemWirelessCast(context) },
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Icon(Icons.Rounded.Cast, null, modifier = Modifier.size(16.dp))
@@ -305,12 +239,9 @@ fun HomeScreen(
                 },
             ) {
                 if (externalDisplays.isEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        InfoTag("Primary: ${displays.firstOrNull()?.let { "${it.width}×${it.height}" } ?: "Phone"}")
-                        InfoTag(if (lanStatus.running) "LAN: ${lanStatus.url}" else "No HDMI hub detected")
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        InfoTag("Phone: ${displays.firstOrNull()?.let { "${it.width}×${it.height}" } ?: "Primary"}")
+                        InfoTag(if (lanStatus.running) "TV Stream: ${lanStatus.tvUrl}" else "No HDMI hub detected")
                     }
                 } else {
                     ExpressiveGroupColumn {
@@ -334,7 +265,7 @@ fun HomeScreen(
                                         }
                                     } else {
                                         Button(onClick = { app.displayController.projectToDisplay(d.displayId) }) {
-                                            Text("Project DeX")
+                                            Text("Project OS")
                                         }
                                     }
                                 }
@@ -345,7 +276,7 @@ fun HomeScreen(
             }
         }
 
-        // System Subsystems Status
+        // System Subsystems
         item {
             ExpressiveGroupColumn {
                 ExpressiveGroupRow(index = 0, count = 3, onClick = { onOpenTab(2) }) {
@@ -359,10 +290,10 @@ fun HomeScreen(
                             iconSize = 20.dp,
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Wi-Fi Browser Receiver", style = MaterialTheme.typography.titleSmall)
+                            Text("Smart TV & Wi-Fi Receiver", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                if (lanStatus.running) "${lanStatus.url} · ${lanStatus.connectedViewers} viewer(s)"
-                                else "Best for Redmi, Vivo, Oppo & USB 2.0 phones",
+                                if (lanStatus.running) "${lanStatus.tvUrl} · ${lanStatus.connectedViewers} viewer(s)"
+                                else "Stream real Linux / Android PC to Google TV, Samsung TV, LG & more",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -388,9 +319,9 @@ fun HomeScreen(
                             Text("Shizuku Freeform Engine", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 when {
-                                    shizukuStatus.isReady -> "Connected · Real multi-window app launch ready"
+                                    shizukuStatus.isReady -> "Connected · Real multi-window flags ready"
                                     shizukuStatus.binderAlive -> "Running · Tap to grant permission"
-                                    else -> "Optional · Unlocks real installed apps on external displays"
+                                    else -> "Optional · Unlocks freeform windowing on all OEMs"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -403,22 +334,22 @@ fun HomeScreen(
                         )
                     }
                 }
-                ExpressiveGroupRow(index = 2, count = 3, onClick = { onOpenTab(1) }) {
+                ExpressiveGroupRow(index = 2, count = 3, onClick = { onOpenLabMode("qemu") }) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         ShapeIconAvatar(
                             polygon = MaterialShapes.SoftBurst,
-                            icon = Icons.Rounded.DeveloperBoard,
+                            icon = Icons.Rounded.Tv,
                             containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                             iconTint = MaterialTheme.colorScheme.tertiary,
                             size = 42.dp,
                             iconSize = 20.dp,
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("IsoBox QEMU 9.1.2 Engine", style = MaterialTheme.typography.titleSmall)
+                            Text("Bundled QEMU 9.1.2 Runtime", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                if (vmStatus == VmStatus.RUNNING) "VM Active · View live framebuffer in Test Lab"
-                                else if (alpineStatus.qemuInstalledInAlpine) "Alpine ${alpineStatus.version} + multi-arch QEMU bundled"
-                                else "Extracting Alpine 3.21 + QEMU runtime on first run",
+                                if (vmStatus == VmStatus.RUNNING || linuxStatus.state == NativeLinuxState.RUNNING) "Real OS running live"
+                                else if (alpineStatus.qemuInstalledInAlpine) "Alpine ${alpineStatus.version} + multi-arch QEMU ready"
+                                else "Ready to extract Alpine 3.21 + QEMU on first run",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

@@ -53,17 +53,6 @@
         </activity>
 
         <activity
-            android:name=".DesktopActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|uiMode"
-            android:exported="false"
-            android:hardwareAccelerated="true"
-            android:launchMode="singleTask"
-            android:resizeableActivity="true"
-            android:screenOrientation="sensorLandscape"
-            android:theme="@style/Theme.OmniDesk"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
             android:name=".FullOsActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|uiMode"
             android:exported="false"

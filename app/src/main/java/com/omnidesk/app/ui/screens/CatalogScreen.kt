@@ -94,7 +94,7 @@ fun CatalogScreen(
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
-                    placeholder = { Text("Search Alpine, Debian, Arch, Ubuntu, Fedora…") },
+                    placeholder = { Text("Search Android-x86, Bliss OS, TinyCore, Alpine, Arch…") },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     singleLine = true,
                     shape = RoundedCornerShape(18.dp),
@@ -169,6 +169,19 @@ fun CatalogScreen(
 
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 when {
+                                    downloaded && entry.fileName.endsWith(".apk", ignoreCase = true) -> {
+                                        StatusPill(
+                                            label = "SAVED IN /ISOS",
+                                            containerColor = Color(0xFFDCFCE7),
+                                            contentColor = Color(0xFF166534),
+                                        )
+                                        IconButton(onClick = {
+                                            localFile.delete()
+                                            Toast.makeText(context, "Removed ${entry.fileName}", Toast.LENGTH_SHORT).show()
+                                        }) {
+                                            Icon(Icons.Rounded.Delete, "Delete file")
+                                        }
+                                    }
                                     downloaded -> {
                                         Button(
                                             onClick = {
@@ -211,7 +224,7 @@ fun CatalogScreen(
                                         ) {
                                             Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text("Download ISO")
+                                            Text(if (entry.fileName.endsWith(".apk", ignoreCase = true)) "Download APK" else "Download ISO")
                                         }
                                     }
                                 }
