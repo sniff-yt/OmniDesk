@@ -61,6 +61,7 @@ class LanDesktopServer(
     private val desktopController: DesktopWindowController,
     private val virtualDisplayLab: VirtualDisplayLab,
     private val displayController: DisplayController,
+    private val rfbClientProvider: () -> com.omnidesk.app.qemu.vnc.RfbClient? = { null },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var serverSocket: ServerSocket? = null
@@ -208,6 +209,11 @@ class LanDesktopServer(
             val json = JSONObject(body)
             val nx = json.optDouble("nx", 0.5).toFloat().coerceIn(0f, 1f)
             val ny = json.optDouble("ny", 0.5).toFloat().coerceIn(0f, 1f)
+            val rfb = rfbClientProvider()
+            if (rfb != null && rfb.currentWidth > 0 && rfb.currentHeight > 0) {
+                rfb.sendClick((nx * rfb.currentWidth).toInt(), (ny * rfb.currentHeight).toInt(), 1)
+                return
+            }
             val st = virtualDisplayLab.status.value
             if (st.active) {
                 virtualDisplayLab.dispatchTouchNormalized(nx, ny, MotionEvent.ACTION_DOWN)
@@ -234,6 +240,20 @@ class LanDesktopServer(
     }
 
     private fun captureJpegFrame(): ByteArray? {
+        val rfb = rfbClientProvider()
+        if (rfb != null) {
+            var copy: Bitmap? = null
+            rfb.withBitmap { src -> copy = src.copy(Bitmap.Config.ARGB_8888, false) }
+            if (copy != null) {
+                val out = runCatching {
+                    val baos = ByteArrayOutputStream()
+                    copy!!.compress(Bitmap.CompressFormat.JPEG, 78, baos)
+                    baos.toByteArray()
+                }.getOrNull()
+                copy?.recycle()
+                if (out != null) return out
+            }
+        }
         val bmp: Bitmap = virtualDisplayLab.captureBitmap()
             ?: displayController.captureExternalBitmap()
             ?: renderFallbackTvFrame()

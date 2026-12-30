@@ -50,6 +50,14 @@ class OmniDeskApp : Application() {
         private set
     lateinit var tvDiscovery: com.omnidesk.app.tv.TvDiscoveryManager
         private set
+    lateinit var nativeLinux: com.omnidesk.app.linux.NativeLinuxManager
+        private set
+
+    fun activeRfbClient(): com.omnidesk.app.qemu.vnc.RfbClient? = when {
+        nativeLinux.vncClient.state.value is com.omnidesk.app.qemu.vnc.VncState.Connected -> nativeLinux.vncClient
+        processManager.vncClient.state.value is com.omnidesk.app.qemu.vnc.VncState.Connected -> processManager.vncClient
+        else -> null
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -63,6 +71,7 @@ class OmniDeskApp : Application() {
         processManager = VmProcessManager(this)
         terminal = EmbeddedTerminal(this, alpineManager)
         isoDownloader = IsoDownloader(this)
+        nativeLinux = com.omnidesk.app.linux.NativeLinuxManager(this, alpineManager)
 
         virtualDisplayLab = VirtualDisplayLab(
             context = this,
@@ -85,6 +94,7 @@ class OmniDeskApp : Application() {
             desktopController = desktopController,
             virtualDisplayLab = virtualDisplayLab,
             displayController = displayController,
+            rfbClientProvider = { activeRfbClient() },
         )
         tvDiscovery = com.omnidesk.app.tv.TvDiscoveryManager(this)
 

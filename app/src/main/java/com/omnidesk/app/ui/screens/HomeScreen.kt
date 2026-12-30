@@ -71,6 +71,7 @@ import com.omnidesk.app.ui.components.StatusPill
 fun HomeScreen(
     app: OmniDeskApp,
     onOpenTab: (Int) -> Unit,
+    onOpenLabMode: (String) -> Unit = { onOpenTab(1) },
 ) {
     val context = LocalContext.current
     val settings by app.preferences.state.collectAsState()
@@ -139,28 +140,40 @@ fun HomeScreen(
                         )
                     }
 
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { context.startActivity(Intent(context, DesktopActivity::class.java)) },
-                            modifier = Modifier.weight(1f).height(50.dp),
-                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
                             ),
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Launch DeX", maxLines = 1)
+                            Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Boot OS", maxLines = 1, fontSize = 13.sp)
                         }
                         FilledTonalButton(
-                            onClick = { onOpenTab(1) },
-                            modifier = Modifier.weight(1f).height(50.dp),
-                            shape = RoundedCornerShape(18.dp),
+                            onClick = { onOpenLabMode("native_linux") },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                         ) {
-                            Icon(Icons.Rounded.Science, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Test Lab", maxLines = 1)
+                            Icon(Icons.Rounded.DeveloperBoard, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Linux GUI", maxLines = 1, fontSize = 13.sp)
+                        }
+                        FilledTonalButton(
+                            onClick = { onOpenLabMode("qemu") },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Icon(Icons.Rounded.Science, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("QEMU VM", maxLines = 1, fontSize = 13.sp)
                         }
                     }
                 }

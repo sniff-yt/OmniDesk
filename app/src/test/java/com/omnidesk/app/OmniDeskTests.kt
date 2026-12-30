@@ -161,4 +161,18 @@ class OmniDeskTests {
             com.omnidesk.app.tv.TvDiscoveryManager.classifyPlatform("FireTV Stick 4K", "Amazon", "AFTMM", com.omnidesk.app.tv.TvPlatform.DLNA_GENERIC),
         )
     }
+
+    @Test
+    fun nativeLinuxEnvsAndGuiIsosAreConfigured() {
+        val envs = com.omnidesk.app.linux.LinuxDesktopEnv.entries
+        assertEquals(4, envs.size)
+        envs.forEach { env ->
+            assertTrue(env.packages.contains("tigervnc"))
+            assertTrue(env.packages.contains("dbus-x11"))
+            assertTrue(env.launchSnippet.isNotBlank())
+        }
+        val catalogIds = com.omnidesk.app.qemu.data.IsoCatalog.entries.map { it.id }.toSet()
+        assertTrue(catalogIds.contains("tinycore-gui"))
+        assertTrue(catalogIds.contains("coreplus-gui"))
+    }
 }

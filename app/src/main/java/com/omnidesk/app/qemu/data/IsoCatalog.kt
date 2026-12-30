@@ -36,13 +36,46 @@ data class StoreIsoEntry(
 object IsoCatalog {
 
     val entries: List<StoreIsoEntry> = listOf(
+        // Fast Real Bootable GUI OSes (Verified HTTP 200)
+        StoreIsoEntry(
+            id = "tinycore-gui",
+            name = "TinyCore Linux (Full GUI Desktop)",
+            version = "17.1",
+            category = IsoCategory.LINUX,
+            description = "Real bootable Linux kernel + X11 FLWM desktop in just 26 MB! Fastest real OS boot screen test in QEMU.",
+            sizeLabel = "26 MB",
+            arch = "x86",
+            fileName = "TinyCore-17.1.iso",
+            directDownloadUrl = "http://www.tinycorelinux.net/17.x/x86/release/TinyCore-17.1.iso",
+            officialPageUrl = "http://www.tinycorelinux.net/downloads.html",
+            recommendedPreset = VmPreset.WINDOWS_LEGACY,
+            recommendedRamMb = 512,
+            recommendedDiskGb = 4,
+            fastTestPick = true,
+        ),
+        StoreIsoEntry(
+            id = "coreplus-gui",
+            name = "CorePlus Linux (Multi-WM GUI)",
+            version = "17.1",
+            category = IsoCategory.LINUX,
+            description = "Full bootable GUI OS with 7 window managers (Openbox, IceWM, Fluxbox, JWM, FLWM), Wi-Fi tools & installer.",
+            sizeLabel = "276 MB",
+            arch = "x86",
+            fileName = "CorePlus-current.iso",
+            directDownloadUrl = "http://www.tinycorelinux.net/17.x/x86/release/CorePlus-current.iso",
+            officialPageUrl = "http://www.tinycorelinux.net/downloads.html",
+            recommendedPreset = VmPreset.WINDOWS_LEGACY,
+            recommendedRamMb = 1024,
+            recommendedDiskGb = 8,
+            fastTestPick = true,
+        ),
         // A
         StoreIsoEntry(
             id = "alpine-virt",
             name = "Alpine Linux (Virt)",
             version = "3.21.3",
             category = IsoCategory.LINUX,
-            description = "Ultra-lightweight Linux tuned for virtual machines. Fast boot test.",
+            description = "Ultra-lightweight Linux tuned for virtual machines (console/TTY).",
             sizeLabel = "66 MB",
             fileName = "alpine-virt-3.21.3-x86_64.iso",
             directDownloadUrl = "https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/x86_64/alpine-virt-3.21.3-x86_64.iso",

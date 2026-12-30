@@ -97,8 +97,9 @@ import java.io.File
 import kotlin.math.roundToInt
 
 private enum class LabMode(val label: String) {
+    NATIVE_LINUX("Native Linux"),
+    ISOBOX_QEMU("QEMU Full OS"),
     VIRTUAL_DISPLAY("VirtualDisplay"),
-    ISOBOX_QEMU("IsoBox QEMU"),
     REMOTE_VNC("Remote VNC"),
 }
 
@@ -117,9 +118,19 @@ private val RESOLUTION_PRESETS = listOf(
 @Composable
 fun TestLabScreen(
     app: OmniDeskApp,
+    requestedMode: String = "native_linux",
     onOpenCatalog: () -> Unit,
 ) {
-    var mode by remember { mutableStateOf(LabMode.VIRTUAL_DISPLAY) }
+    var mode by remember(requestedMode) {
+        mutableStateOf(
+            when (requestedMode) {
+                "qemu" -> LabMode.ISOBOX_QEMU
+                "virtual_display" -> LabMode.VIRTUAL_DISPLAY
+                "vnc" -> LabMode.REMOTE_VNC
+                else -> LabMode.NATIVE_LINUX
+            },
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -128,9 +139,9 @@ fun TestLabScreen(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Real-Time Test Lab", style = MaterialTheme.typography.headlineSmall)
+                Text("Full OS & Test Lab", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Live Android VirtualDisplay surface + embedded IsoBox QEMU 9.1.2 framebuffer (zero mockups).",
+                    "Boot a real ARM64 Linux desktop (XFCE4/Openbox/LXQt/MATE) or real QEMU x86 OS (TinyCore/CorePlus/Debian) with live boot logs.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -146,8 +157,9 @@ fun TestLabScreen(
                             leadingIcon = {
                                 Icon(
                                     imageVector = when (tab) {
+                                        LabMode.NATIVE_LINUX -> Icons.Rounded.DeveloperBoard
+                                        LabMode.ISOBOX_QEMU -> Icons.Rounded.PlayArrow
                                         LabMode.VIRTUAL_DISPLAY -> Icons.Rounded.DesktopWindows
-                                        LabMode.ISOBOX_QEMU -> Icons.Rounded.DeveloperBoard
                                         LabMode.REMOTE_VNC -> Icons.Rounded.Tv
                                     },
                                     contentDescription = null,
@@ -161,9 +173,239 @@ fun TestLabScreen(
         }
 
         when (mode) {
-            LabMode.VIRTUAL_DISPLAY -> item { VirtualDisplayLabPanel(app = app) }
+            LabMode.NATIVE_LINUX -> item { NativeLinuxPanel(app = app) }
             LabMode.ISOBOX_QEMU -> item { IsoBoxQemuPanel(app = app, onOpenCatalog = onOpenCatalog) }
+            LabMode.VIRTUAL_DISPLAY -> item { VirtualDisplayLabPanel(app = app) }
             LabMode.REMOTE_VNC -> item { RemoteVncPanel(app = app) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun NativeLinuxPanel(app: OmniDeskApp) {
+    val context = LocalContext.current
+    val st by app.nativeLinux.status.collectAsState()
+    val logs by app.nativeLinux.logs.collectAsState()
+    val vncState by app.nativeLinux.vncClient.state.collectAsState()
+    val frameVersion by app.nativeLinux.vncClient.frameVersion.collectAsState()
+    var includeFirefox by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Live native Linux desktop framebuffer + Fullscreen launcher
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = Color.Black,
+        ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    StatusPill(
+                        label = when {
+                            vncState is VncState.Connected -> "LIVE · ${(vncState as VncState.Connected).width}×${(vncState as VncState.Connected).height}"
+                            st.state == com.omnidesk.app.linux.NativeLinuxState.INSTALLING -> "INSTALLING…"
+                            st.state == com.omnidesk.app.linux.NativeLinuxState.BOOTING -> "BOOTING…"
+                            else -> st.selectedEnv.label
+                        },
+                        containerColor = if (vncState is VncState.Connected) Color(0xFF14532D) else Color(0xFF1E293B),
+                        contentColor = if (vncState is VncState.Connected) Color(0xFF86EFAC) else Color.White,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = {
+                                context.startActivity(
+                                    android.content.Intent(context, com.omnidesk.app.FullOsActivity::class.java).apply {
+                                        putExtra("source", "linux")
+                                    },
+                                )
+                            },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(Icons.Rounded.Fullscreen, "Fullscreen OS", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                        if (st.state == com.omnidesk.app.linux.NativeLinuxState.RUNNING ||
+                            st.state == com.omnidesk.app.linux.NativeLinuxState.BOOTING ||
+                            st.state == com.omnidesk.app.linux.NativeLinuxState.INSTALLING
+                        ) {
+                            IconButton(onClick = { app.nativeLinux.stopDesktop() }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Rounded.Stop, "Stop", tint = Color(0xFFF87171), modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF05070B)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when {
+                        vncState is VncState.Connected -> {
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(Unit) {
+                                        detectTapGestures { tap ->
+                                            val fbW = app.nativeLinux.vncClient.currentWidth.toFloat().coerceAtLeast(1f)
+                                            val fbH = app.nativeLinux.vncClient.currentHeight.toFloat().coerceAtLeast(1f)
+                                            val fit = minOf(size.width / fbW, size.height / fbH)
+                                            val gx = ((tap.x - (size.width - fbW * fit) / 2f) / fit).coerceIn(0f, fbW - 1f)
+                                            val gy = ((tap.y - (size.height - fbH * fit) / 2f) / fit).coerceIn(0f, fbH - 1f)
+                                            app.nativeLinux.vncClient.sendClick(gx.roundToInt(), gy.roundToInt(), 1)
+                                        }
+                                    },
+                            ) {
+                                if (frameVersion >= 0L) {
+                                    app.nativeLinux.vncClient.withBitmap { bmp ->
+                                        val fbW = bmp.width.toFloat().coerceAtLeast(1f)
+                                        val fbH = bmp.height.toFloat().coerceAtLeast(1f)
+                                        val fit = minOf(size.width / fbW, size.height / fbH)
+                                        val dw = fbW * fit
+                                        val dh = fbH * fit
+                                        drawImage(
+                                            image = bmp.asImageBitmap(),
+                                            dstOffset = IntOffset(((size.width - dw) / 2f).roundToInt(), ((size.height - dh) / 2f).roundToInt()),
+                                            dstSize = IntSize(dw.roundToInt(), dh.roundToInt()),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        st.state == com.omnidesk.app.linux.NativeLinuxState.INSTALLING ||
+                            st.state == com.omnidesk.app.linux.NativeLinuxState.BOOTING -> {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ContainedLoadingIndicator(modifier = Modifier.size(48.dp))
+                                Text(st.message, color = Color.White, fontSize = 12.sp)
+                            }
+                        }
+                        else -> {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Rounded.DeveloperBoard, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(34.dp))
+                                Text("Real Native ARM64 Linux Desktop", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text(
+                                    "Runs directly inside bundled Alpine 3.21.3 + PRoot + Xtigervnc at native phone speed — zero x86 slowdown. Also streams straight to Google TV / Samsung TV (/tv)!",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Desktop Environment Picker (Install & Boot)
+        SectionCard(
+            title = "Linux Desktop Environments (Alpine 3.21 ARM64)",
+            subtitle = "Real X11 sessions — choose lightweight Openbox or full XFCE4 / LXQt / MATE",
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf("720p" to (1280 to 720), "900p" to (1600 to 900), "1080p" to (1920 to 1080)).forEach { (lbl, pair) ->
+                        FilterChip(
+                            selected = st.width == pair.first && st.height == pair.second,
+                            onClick = { app.nativeLinux.setResolution(pair.first, pair.second) },
+                            label = { Text("$lbl (${pair.first}×${pair.second})") },
+                        )
+                    }
+                    FilterChip(
+                        selected = includeFirefox,
+                        onClick = { includeFirefox = !includeFirefox },
+                        label = { Text("+ Firefox Browser") },
+                    )
+                }
+
+                ExpressiveGroupColumn {
+                    com.omnidesk.app.linux.LinuxDesktopEnv.entries.forEachIndexed { idx, env ->
+                        val installed = st.installedEnvs.contains(env) && st.vncServerInstalled
+                        val isBusy = st.state == com.omnidesk.app.linux.NativeLinuxState.INSTALLING ||
+                            st.state == com.omnidesk.app.linux.NativeLinuxState.BOOTING
+                        ExpressiveGroupRow(
+                            index = idx,
+                            count = com.omnidesk.app.linux.LinuxDesktopEnv.entries.size,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(env.label, style = MaterialTheme.typography.titleSmall)
+                                        if (installed) {
+                                            StatusPill("INSTALLED", Color(0xFFDCFCE7), Color(0xFF166534))
+                                        }
+                                    }
+                                    Text(
+                                        "${env.subtitle} · ${env.approxSizeLabel}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                if (installed) {
+                                    Button(
+                                        enabled = !isBusy,
+                                        onClick = {
+                                            app.nativeLinux.bootDesktop(env)
+                                            context.startActivity(
+                                                android.content.Intent(context, com.omnidesk.app.FullOsActivity::class.java).apply {
+                                                    putExtra("source", "linux")
+                                                },
+                                            )
+                                        },
+                                    ) {
+                                        Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Boot")
+                                    }
+                                } else {
+                                    FilledTonalButton(
+                                        enabled = !isBusy,
+                                        onClick = { app.nativeLinux.installDesktop(env, includeFirefox = includeFirefox) },
+                                    ) {
+                                        Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Install")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (logs.isNotEmpty()) {
+            SectionCard(
+                title = "Live Linux Boot & Install Log",
+                trailing = {
+                    Text(
+                        "Clear",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.clickable { app.nativeLinux.clearLogs() },
+                    )
+                },
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    logs.takeLast(16).forEach { line ->
+                        Text(
+                            line,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (line.contains("ERROR", ignoreCase = true)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -430,6 +672,18 @@ private fun IsoBoxQemuPanel(
                         contentColor = if (vncState is VncState.Connected) Color(0xFF86EFAC) else Color.White,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = {
+                                context.startActivity(
+                                    android.content.Intent(context, com.omnidesk.app.FullOsActivity::class.java).apply {
+                                        putExtra("source", "qemu")
+                                    },
+                                )
+                            },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(Icons.Rounded.Fullscreen, "Fullscreen OS", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
                         IconButton(onClick = { app.processManager.vncClient.sendKeyCombo(X11Keysyms.CONTROL_L, X11Keysyms.ALT_L, X11Keysyms.DELETE) }, modifier = Modifier.size(30.dp)) {
                             Icon(Icons.Rounded.RestartAlt, "Ctrl+Alt+Del", tint = Color.White, modifier = Modifier.size(18.dp))
                         }

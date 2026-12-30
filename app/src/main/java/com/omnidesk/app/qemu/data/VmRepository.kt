@@ -21,6 +21,8 @@ class VmRepository(private val context: Context) {
         val loaded = loadFromDisk()
         if (loaded.isEmpty() && !storeFile.exists()) {
             val preloaded = listOf(
+                createTinyCoreGuiVm(),
+                createCorePlusGuiVm(),
                 createAlpineVirtVm(),
                 createDebianVm(),
                 createAndroidX86Vm(),
@@ -28,13 +30,77 @@ class VmRepository(private val context: Context) {
             _vms.value = preloaded
             saveToDisk(preloaded)
         } else {
-            _vms.value = loaded
+            val missing = buildList {
+                if (loaded.none { it.id == "preloaded-tinycore-gui" }) add(createTinyCoreGuiVm())
+                if (loaded.none { it.id == "preloaded-coreplus-gui" }) add(createCorePlusGuiVm())
+            }
+            val merged = missing + loaded
+            _vms.value = merged
+            if (missing.isNotEmpty()) saveToDisk(merged)
         }
     }
 
+    private fun createTinyCoreGuiVm(): VmConfig = VmConfig(
+        id = "preloaded-tinycore-gui",
+        name = "TinyCore Linux (Full GUI · 26 MB)",
+        preset = VmPreset.WINDOWS_LEGACY,
+        executionMode = VmExecutionMode.LOCAL_BINARY,
+        isoDisplayName = "TinyCore-17.1.iso",
+        isoPathOverride = File(context.filesDir, "isos/TinyCore-17.1.iso").absolutePath,
+        cloudIsoUrl = "http://www.tinycorelinux.net/17.x/x86/release/TinyCore-17.1.iso",
+        diskFormat = DiskFormat.QCOW2,
+        diskSizeGb = 4,
+        ramMb = 512,
+        cpuCores = 1,
+        machineType = "pc",
+        cpuModel = "qemu64",
+        performanceProfile = PerformanceProfile.BALANCED,
+        useMultiThreadTcg = true,
+        tbCacheMb = PerformanceProfile.BALANCED.tbCacheMb,
+        preferKvmIfAvailable = true,
+        firmware = BootFirmware.LEGACY_BIOS,
+        bootFromIsoFirst = true,
+        storageBus = StorageBus.IDE,
+        networkAdapter = NetworkAdapter.RTL8139,
+        vgaAdapter = VgaAdapter.STD_VGA,
+        enableUsbTablet = true,
+        enableAudio = false,
+        enableAllDrivers = true,
+        enableSharedFolder = true,
+    )
+
+    private fun createCorePlusGuiVm(): VmConfig = VmConfig(
+        id = "preloaded-coreplus-gui",
+        name = "CorePlus Linux (Multi-WM GUI · 276 MB)",
+        preset = VmPreset.WINDOWS_LEGACY,
+        executionMode = VmExecutionMode.LOCAL_BINARY,
+        isoDisplayName = "CorePlus-current.iso",
+        isoPathOverride = File(context.filesDir, "isos/CorePlus-current.iso").absolutePath,
+        cloudIsoUrl = "http://www.tinycorelinux.net/17.x/x86/release/CorePlus-current.iso",
+        diskFormat = DiskFormat.QCOW2,
+        diskSizeGb = 8,
+        ramMb = 1024,
+        cpuCores = 2,
+        machineType = "pc",
+        cpuModel = "qemu64",
+        performanceProfile = PerformanceProfile.BALANCED,
+        useMultiThreadTcg = true,
+        tbCacheMb = PerformanceProfile.BALANCED.tbCacheMb,
+        preferKvmIfAvailable = true,
+        firmware = BootFirmware.LEGACY_BIOS,
+        bootFromIsoFirst = true,
+        storageBus = StorageBus.IDE,
+        networkAdapter = NetworkAdapter.RTL8139,
+        vgaAdapter = VgaAdapter.STD_VGA,
+        enableUsbTablet = true,
+        enableAudio = false,
+        enableAllDrivers = true,
+        enableSharedFolder = true,
+    )
+
     private fun createAlpineVirtVm(): VmConfig = VmConfig(
         id = "preloaded-alpine-virt",
-        name = "Alpine Linux (Fast Test)",
+        name = "Alpine Linux (Console · 66 MB)",
         preset = VmPreset.LINUX_MODERN,
         executionMode = VmExecutionMode.LOCAL_BINARY,
         isoDisplayName = "alpine-virt-3.21.3-x86_64.iso",
