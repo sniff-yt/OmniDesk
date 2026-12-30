@@ -1,0 +1,65 @@
+name: Build & Release APK
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.8
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.8"
+
+      - name: Install Android SDK 36 & Build Tools 35.0.0
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" "platform-tools"
+
+      - name: Test & Build Debug APK
+        run: |
+          gradle --no-daemon testDebugUnitTest assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk OmniDesk-debug.apk
+          sha256sum OmniDesk-debug.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OmniDesk-debug-apk
+          path: OmniDesk-debug.apk
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          cp OmniDesk-debug.apk "OmniDesk-${TAG}-debug.apk"
+          SHA=$(sha256sum "OmniDesk-${TAG}-debug.apk" | awk '{print $1}')
+          gh release create "$TAG" "OmniDesk-${TAG}-debug.apk#OmniDesk ${TAG} Debug APK (arm64-v8a)" \
+            --title "OmniDesk ${TAG} — Universal DeX, QEMU Lab & Wireless Smart TV" \
+            --notes "Direct HTTPS APK download for **OmniDesk ${TAG}** (\`com.omnidesk.app\`, SHA-256: \`${SHA}\`).
+
+          ### Highlights
+          - **Material 3 Expressive UI** (\`MaterialExpressiveTheme\`, \`MotionScheme.expressive()\`, dynamic wallpaper light/dark colors)
+          - **5 Switchable Desktop Styles**: One DeX, Ubuntu (GNOME), KDE Plasma, Pixel Desk (A16), Elementary OS
+          - **Real-Time Test Lab**: Live Android \`VirtualDisplay\` + \`Presentation\` surface & bundled **IsoBox QEMU 9.1.2-r1** + PRoot + Alpine 3.21.3 + pure-Kotlin \`RfbClient\` (plus Remote VNC)
+          - **Wireless Smart TV Hub**: Real SSDP multicast & mDNS (\`NsdManager\`) discovery, manual IP probe, DLNA SOAP casting, Smart View / Cast launcher, scannable QR code, and 10-foot \`/tv\` browser receiver for **Google TV / Android TV**, **Samsung Smart TV (Tizen)**, **LG webOS**, **Fire TV**, **Roku TV**, **Hisense VIDAA**, and **Apple TV**
+          - **20-OEM Phone Compatibility Doctor** & **Shizuku / Wireless ADB Freeform Bridge**" \
+            || gh release upload "$TAG" "OmniDesk-${TAG}-debug.apk" --clobber
